@@ -84,6 +84,8 @@ final class Mpv implements MPVLib.EventObserver, MPVLib.LogObserver {
         option("idle", "yes");
         option("osd-level", "0");
         option("sub-auto", "fuzzy");
+        option("slang", "id,ind,en,eng");
+        option("subs-fallback", "yes");       // tampilkan subtitle walau tidak ditandai default
         option("sub-fonts-dir", fontsDir().getAbsolutePath());
         option("sub-font", "Roboto");
         option("demuxer-max-bytes", "64MiB");
