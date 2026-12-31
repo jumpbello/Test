@@ -11,6 +11,8 @@ import android.view.Choreographer;
 import android.view.Surface;
 
 import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.nio.FloatBuffer;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 
@@ -35,6 +37,9 @@ final class PlayerView extends GLSurfaceView
     private final Listener listener;
     private final AtomicBoolean frameAvailable = new AtomicBoolean();
     private final float[] matrix = new float[16];
+    private final FloatBuffer corners = (FloatBuffer) ByteBuffer.allocateDirect(32)
+            .order(ByteOrder.nativeOrder()).asFloatBuffer()
+            .put(new float[]{0, 0, 1, 0, 0, 1, 1, 1}).position(0);
 
     private volatile long arrivalNs;
     private volatile long vsyncNs;
@@ -52,6 +57,7 @@ final class PlayerView extends GLSurfaceView
     private SurfaceTexture surfaceTexture;
     private int oesTexture;
     private long engine;
+    private int fallback;                 // program sederhana kalau engine tidak bisa jalan
     private int bufferW = 1280, bufferH = 720;
     private int screenW, screenH;
     private int sourceFrames, drawnFrames;
@@ -139,6 +145,7 @@ final class PlayerView extends GLSurfaceView
         engine = 0;
         rebuild = true;
         hasFrame = false;
+        fallback = 0;
         if (surfaceTexture != null) surfaceTexture.release();
         int[] id = new int[1];
         GLES20.glGenTextures(1, id, 0);
@@ -198,7 +205,7 @@ final class PlayerView extends GLSurfaceView
                     surfaceTexture.getTimestamp(), arrivalNs, mode != 0);
         }
 
-        if (engine == 0) {
+        if (!hasFrame) {
             GLES20.glClearColor(0, 0, 0, 1);
             GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT);
             return;
@@ -213,7 +220,7 @@ final class PlayerView extends GLSurfaceView
         }
 
         Consumer<Bitmap> shot = screenshot;
-        if (shot != null && hasFrame) {
+        if (shot != null && engine != 0) {
             screenshot = null;
             capture(shot);
         }
@@ -269,8 +276,52 @@ final class PlayerView extends GLSurfaceView
             m[1] = -m[1];
         }
         GLES20.glViewport(0, 0, screenW, screenH);
+        if (engine == 0) {
+            drawPlain(x, y, Math.round(w), Math.round(h), m);
+            return;
+        }
         Native.render(engine, 0, lastDrawVsync, x, y, Math.round(w), Math.round(h),
                 m[0], m[1], m[2], m[3], m[4], m[5], mode);
+    }
+
+    /** Tampilkan video apa adanya (GLES 2) supaya tidak layar hitam di GPU lama. */
+    private void drawPlain(int x, int y, int w, int h, float[] m) {
+        if (fallback == 0) {
+            fallback = GLES20.glCreateProgram();
+            attach(GLES20.GL_VERTEX_SHADER,
+                    "attribute vec2 p; uniform mat4 tex; uniform vec3 ux; uniform vec3 uy; varying vec2 uv;"
+                    + "void main(){ vec3 h = vec3(p, 1.0);"
+                    + " uv = (tex * vec4(dot(ux, h), dot(uy, h), 0.0, 1.0)).xy;"
+                    + " gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0); }");
+            attach(GLES20.GL_FRAGMENT_SHADER,
+                    "#extension GL_OES_EGL_image_external : require\n"
+                    + "precision mediump float; uniform samplerExternalOES s; varying vec2 uv;"
+                    + "void main(){ gl_FragColor = texture2D(s, uv); }");
+            GLES20.glBindAttribLocation(fallback, 0, "p");
+            GLES20.glLinkProgram(fallback);
+        }
+        GLES20.glClearColor(0, 0, 0, 1);
+        GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT);
+        GLES20.glViewport(x, y, w, h);
+        GLES20.glUseProgram(fallback);
+        GLES20.glUniformMatrix4fv(GLES20.glGetUniformLocation(fallback, "tex"), 1, false, matrix, 0);
+        GLES20.glUniform3f(GLES20.glGetUniformLocation(fallback, "ux"), m[0], m[2], m[4]);
+        GLES20.glUniform3f(GLES20.glGetUniformLocation(fallback, "uy"), m[1], m[3], m[5]);
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE0);
+        GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, oesTexture);
+        GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, 0);
+        GLES20.glVertexAttribPointer(0, 2, GLES20.GL_FLOAT, false, 0, corners);
+        GLES20.glEnableVertexAttribArray(0);
+        GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4);
+        GLES20.glDisableVertexAttribArray(0);
+    }
+
+    private void attach(int type, String source) {
+        int shader = GLES20.glCreateShader(type);
+        GLES20.glShaderSource(shader, source);
+        GLES20.glCompileShader(shader);
+        GLES20.glAttachShader(fallback, shader);
+        GLES20.glDeleteShader(shader);
     }
 
     private void capture(Consumer<Bitmap> result) {

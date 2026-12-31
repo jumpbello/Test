@@ -13,10 +13,17 @@ adb exec-out screencap -p > screen.png
 adb logcat -d > logcat.txt
 alive=$(adb shell pidof $PKG)
 
-grep -E "SmoothPlayer|SmoothCore|AndroidRuntime|Fatal signal|DEBUG   :|mpv +:" logcat.txt \
-    | grep -v "stats source" | tail -80 | bash ci/annotate.sh notice log
-grep "stats source" logcat.txt | tail -5 | bash ci/annotate.sh notice stats
-convert screen.png -resize 640x640 -quality 55 screen.jpg && base64 -w0 screen.jpg | bash ci/annotate.sh notice layar
+# satu annotation dibatasi sekitar 4 KB, jadi log dan gambar dipotong-potong
+grep -E "SmoothPlayer|SmoothCore|AndroidRuntime|Fatal signal|DEBUG   :|mpv +:.*(warn|error)" logcat.txt \
+    | grep -v "stats source" | cut -c32-200 > short.txt
+head -c 3500 short.txt | bash ci/annotate.sh notice log
+grep "stats source" logcat.txt | tail -5 | cut -c32- | bash ci/annotate.sh notice stats
+convert screen.png -resize 520x520 -quality 35 screen.jpg && base64 -w0 screen.jpg | split -b 3800 - part.
+n=0
+for f in part.*; do
+    [ $n -lt 8 ] && bash ci/annotate.sh notice "layar$n" < "$f"
+    n=$((n + 1))
+done
 
 if grep -qE "FATAL EXCEPTION|Fatal signal" logcat.txt || [ -z "$alive" ]; then
     echo "aplikasi crash" | bash ci/annotate.sh error uji
