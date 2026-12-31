@@ -12,12 +12,21 @@ sleep 22
 
 # ketuk tombol / item berdasarkan tulisannya
 tap() {
-    adb shell uiautomator dump /sdcard/ui.xml > /dev/null 2>&1
-    adb exec-out cat /sdcard/ui.xml > ui.xml
-    xy=$(python3 ci/find.py "$1" ui.xml)
-    if [ -z "$xy" ]; then echo "tidak ketemu: $1" >> problems.txt; return 1; fi
-    adb shell input tap $xy
-    sleep 1.5
+    for attempt in 1 2 3; do
+        adb shell uiautomator dump /sdcard/ui.xml > /dev/null 2>&1
+        adb exec-out cat /sdcard/ui.xml > ui.xml
+        xy=$(python3 ci/find.py "$1" ui.xml)
+        if [ -n "$xy" ]; then
+            adb shell input tap $xy
+            sleep 1.5
+            return 0
+        fi
+        # daftar menu panjang: geser ke atas lalu cari lagi (w dan h dari mode potret)
+        adb shell input swipe $((h / 2)) $((w * 7 / 10)) $((h / 2)) $((w * 3 / 10)) 400
+        sleep 1
+    done
+    echo "tidak ketemu: $1" >> problems.txt
+    return 1
 }
 shot() {  # $1 = nama, $2 = jenis annotation
     adb exec-out screencap -p > screen.png
