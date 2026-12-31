@@ -19,6 +19,7 @@ grep -E "SmoothPlayer|SmoothCore|AndroidRuntime|Fatal signal|DEBUG   :|mpv +:.*(
 head -c 3500 short.txt | bash ci/annotate.sh notice log
 grep "stats source" logcat.txt | tail -5 | cut -c32- | bash ci/annotate.sh notice stats
 convert screen.png -resize 520x520 -quality 35 screen.jpg && base64 -w0 screen.jpg | split -b 3800 - part.
+echo "png=$(wc -c < screen.png) jpg=$(wc -c < screen.jpg) convert=$(command -v convert)" | bash ci/annotate.sh warning gambar
 n=0
 for f in part.*; do
     [ $n -lt 8 ] && bash ci/annotate.sh notice "layar$n" < "$f"
