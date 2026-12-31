@@ -23,7 +23,7 @@ Video player Android dengan interpolasi gerak (MEMC) real-time. Decoding memakai
 Tab **Actions** → **Build APK** → unduh **SmoothPlayer-apk** (arm64, Android 8+, OpenGL ES 3.1).
 Kalau gagal dipasang di atas versi lama, uninstall dulu (kunci debug berbeda tiap build).
 
-Build sendiri (Rust, Android SDK + NDK, JDK 17, Gradle 8.14):
+Build sendiri (Rust, Android SDK + NDK, JDK 17, Gradle 9.9):
 
     export ANDROID_NDK_HOME=/path/ke/ndk
     ./build-rust.sh && gradle assembleDebug
