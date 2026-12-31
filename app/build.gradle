@@ -1,0 +1,41 @@
+plugins {
+    id 'com.android.application'
+}
+
+// arm64-v8a untuk HP; x86_64 hanya untuk uji di emulator (-Pabis=x86_64)
+def abis = (project.findProperty('abis') ?: 'arm64-v8a').toString().split(',')
+
+android {
+    namespace 'com.example.smoothplayer'
+    compileSdk 37
+
+    defaultConfig {
+        applicationId 'com.example.smoothplayer'
+        minSdk 26
+        targetSdk 34
+        versionCode 2
+        versionName '0.2'
+        ndk { abiFilters.addAll(abis.toList()) }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+dependencies {
+    // mpv + FFmpeg + libass siap pakai (lisensi GPL-3.0)
+    implementation 'dev.jdtech.mpv:libmpv:1.1.0'
+}
+
+// Cegah APK tanpa engine: libsmoothcore.so harus sudah dibuat oleh cargo.
+tasks.named('preBuild') {
+    doFirst {
+        abis.each { abi ->
+            if (!file("src/main/jniLibs/$abi/libsmoothcore.so").exists()) {
+                throw new GradleException("libsmoothcore.so ($abi) belum ada. Jalankan ./build-rust.sh dulu.")
+            }
+        }
+    }
+}
