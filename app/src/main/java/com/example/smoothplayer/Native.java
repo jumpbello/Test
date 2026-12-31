@@ -9,7 +9,9 @@ final class Native {
     static native void pushFrame(long handle, int oesTexture,
                                  float a, float b, float c, float d, float tx, float ty,
                                  long ptsNs, long arrivalNs, boolean estimate);
-    static native void render(long handle, long vsyncNs, int screenW, int screenH, int mode);
+    static native void render(long handle, int framebuffer, long vsyncNs,
+                              int x, int y, int width, int height,
+                              float a, float b, float c, float d, float tx, float ty, int mode);
 
     private Native() {}
 }

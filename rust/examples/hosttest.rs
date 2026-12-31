@@ -51,7 +51,7 @@ fn main() {
         glBindFramebuffer(FRAMEBUFFER, fbo);
         glFramebufferTexture2D(FRAMEBUFFER, COLOR_ATTACHMENT0, TEXTURE_2D, dst, 0);
         let read = |engine: &Engine, t: f32, out: &mut Vec<u8>| {
-            engine.render(fbo, [0, 0, w, h], t, MODE_SMOOTH);
+            engine.render(fbo, [0, 0, w, h], [1.0, 0.0, 0.0, 1.0, 0.0, 0.0], t, MODE_SMOOTH);
             let start = out.len();
             out.resize(start + size, 0);
             glReadPixels(0, 0, w, h, RGBA, UNSIGNED_BYTE, out[start..].as_mut_ptr().cast());

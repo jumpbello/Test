@@ -1,6 +1,8 @@
 package com.example.smoothplayer;
 
 import android.content.Context;
+import android.graphics.Bitmap;
+import android.graphics.Matrix;
 import android.graphics.SurfaceTexture;
 import android.opengl.GLES11Ext;
 import android.opengl.GLES20;
@@ -8,20 +10,27 @@ import android.opengl.GLSurfaceView;
 import android.view.Choreographer;
 import android.view.Surface;
 
+import java.nio.ByteBuffer;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Consumer;
 
 import javax.microedition.khronos.egl.EGLConfig;
 import javax.microedition.khronos.opengles.GL10;
 
-/** Menerima frame dari MediaPlayer lalu menggambarnya lewat engine pada tiap vsync. */
+/** Menerima frame dari mpv lalu menggambarnya lewat engine pada tiap vsync. */
 final class PlayerView extends GLSurfaceView
         implements GLSurfaceView.Renderer, Choreographer.FrameCallback {
 
     interface Listener {
         void onVideoSurface(Surface surface);
+        void onProcessingSize(int width, int height);
         void onEngineError();
         void onStats(int sourceFps, int displayFps);
     }
+
+    static final String[] ASPECTS = {"Pas (Fit)", "Penuh (Crop)", "Regangkan", "Ukuran asli",
+            "16:9", "4:3", "21:9", "20:9"};
+    private static final float[] FORCED = {0, 0, 0, 0, 16f / 9, 4f / 3, 21f / 9, 20f / 9};
 
     private final Listener listener;
     private final AtomicBoolean frameAvailable = new AtomicBoolean();
@@ -34,10 +43,16 @@ final class PlayerView extends GLSurfaceView
     private volatile int mode = 1;          // 0 asli, 1 halus, 2 bandingkan
     private volatile int targetFps = 60;
     private volatile boolean rebuild;
+    private volatile int aspect;
+    private volatile int rotation;
+    private volatile boolean mirror;
+    private volatile float zoom = 1, panX, panY;
+    private volatile Consumer<Bitmap> screenshot;
 
     private SurfaceTexture surfaceTexture;
     private int oesTexture;
     private long engine;
+    private int bufferW = 1280, bufferH = 720;
     private int screenW, screenH;
     private int sourceFrames, drawnFrames;
     private long statsStart, lastDrawVsync;
@@ -54,6 +69,7 @@ final class PlayerView extends GLSurfaceView
     }
 
     void setVideoSize(int w, int h) {
+        if (w == videoWidth && h == videoHeight) return;
         videoWidth = w;
         videoHeight = h;
         rebuild = true;
@@ -65,18 +81,45 @@ final class PlayerView extends GLSurfaceView
     }
 
     void setMode(int value) { mode = value; }
-
     void setTargetFps(int fps) { targetFps = fps; }
+    void setAspect(int value) { aspect = value; resetZoom(); }
+    void setRotationDegrees(int degrees) { rotation = degrees; resetZoom(); }
+    void setMirror(boolean value) { mirror = value; }
+    int aspect() { return aspect; }
+    int rotationDegrees() { return rotation; }
+    boolean mirrored() { return mirror; }
+
+    void zoomBy(float factor) {
+        zoom = Math.max(1f, Math.min(5f, zoom * factor));
+        if (zoom == 1f) { panX = 0; panY = 0; }
+    }
+
+    void panBy(float dx, float dy) {
+        if (zoom <= 1f) return;
+        panX += dx;
+        panY += dy;
+    }
+
+    void resetZoom() {
+        zoom = 1;
+        panX = 0;
+        panY = 0;
+    }
+
+    float zoom() { return zoom; }
+
+    /** Ambil gambar frame pada resolusi proses (tanpa tombol-tombol UI). */
+    void takeScreenshot(Consumer<Bitmap> result) { screenshot = result; }
 
     void start() {
+        if (running) return;
+        running = true;
         onResume();
-        if (!running) {
-            running = true;
-            Choreographer.getInstance().postFrameCallback(this);
-        }
+        Choreographer.getInstance().postFrameCallback(this);
     }
 
     void stop() {
+        if (!running) return;
         running = false;
         Choreographer.getInstance().removeFrameCallback(this);
         onPause();
@@ -106,12 +149,17 @@ final class PlayerView extends GLSurfaceView
         GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES,
                 GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR);
         surfaceTexture = new SurfaceTexture(oesTexture);
+        surfaceTexture.setDefaultBufferSize(bufferW, bufferH);
         surfaceTexture.setOnFrameAvailableListener(st -> {
             arrivalNs = System.nanoTime();
             frameAvailable.set(true);
         });
         Surface surface = new Surface(surfaceTexture);
-        post(() -> listener.onVideoSurface(surface));
+        final int w = bufferW, h = bufferH;
+        post(() -> {
+            listener.onVideoSurface(surface);
+            listener.onProcessingSize(w, h);
+        });
     }
 
     @Override
@@ -127,9 +175,12 @@ final class PlayerView extends GLSurfaceView
             rebuild = false;
             if (engine != 0) Native.destroy(engine);
             float scale = Math.min(1f, (float) maxSide / Math.max(videoWidth, videoHeight));
-            int w = Math.round(videoWidth * scale) & ~1;
-            int h = Math.round(videoHeight * scale) & ~1;
-            engine = Native.create(w, h);
+            bufferW = Math.max(64, Math.round(videoWidth * scale) & ~1);
+            bufferH = Math.max(64, Math.round(videoHeight * scale) & ~1);
+            surfaceTexture.setDefaultBufferSize(bufferW, bufferH);
+            final int w = bufferW, h = bufferH;
+            post(() -> listener.onProcessingSize(w, h));
+            engine = Native.create(bufferW, bufferH);
             if (engine == 0) post(listener::onEngineError);
             repush = hasFrame;   // supaya gambar tidak hilang saat video dijeda
         }
@@ -141,12 +192,10 @@ final class PlayerView extends GLSurfaceView
             hasFrame = true;
             sourceFrames++;
         }
-        if (fresh || repush) {
-            if (engine != 0) {
-                Native.pushFrame(engine, oesTexture,
-                        matrix[0], matrix[1], matrix[4], matrix[5], matrix[12], matrix[13],
-                        surfaceTexture.getTimestamp(), arrivalNs, mode != 0);
-            }
+        if ((fresh || repush) && engine != 0) {
+            Native.pushFrame(engine, oesTexture,
+                    matrix[0], matrix[1], matrix[4], matrix[5], matrix[12], matrix[13],
+                    surfaceTexture.getTimestamp(), arrivalNs, mode != 0);
         }
 
         if (engine == 0) {
@@ -155,16 +204,20 @@ final class PlayerView extends GLSurfaceView
             return;
         }
 
-        // Kalau layar lebih cepat dari target (mis. layar 120Hz, target 60), lewati vsync.
+        // Kalau layar lebih cepat dari target (mis. layar 120Hz, target 60), tahan waktunya.
         long now = vsyncNs;
         long minGap = 1_000_000_000L / targetFps - 2_000_000L;
-        boolean due = now - lastDrawVsync >= minGap;
-        if (due) {
+        if (now - lastDrawVsync >= minGap) {
             lastDrawVsync = now;
             drawnFrames++;
         }
-        // GLSurfaceView selalu menukar buffer, jadi tetap harus digambar ulang.
-        Native.render(engine, lastDrawVsync, screenW, screenH, mode);
+
+        Consumer<Bitmap> shot = screenshot;
+        if (shot != null && hasFrame) {
+            screenshot = null;
+            capture(shot);
+        }
+        draw();
 
         if (now - statsStart >= 1_000_000_000L) {
             final int src = sourceFrames, out = drawnFrames;
@@ -173,5 +226,77 @@ final class PlayerView extends GLSurfaceView
             statsStart = now;
             post(() -> listener.onStats(src, out));
         }
+    }
+
+    private void draw() {
+        int rot = rotation;
+        boolean swap = rot % 180 != 0;
+        float vw = swap ? videoHeight : videoWidth;
+        float vh = swap ? videoWidth : videoHeight;
+        if (vw <= 0 || vh <= 0) return;
+        float w, h;
+        int a = aspect;
+        if (a == 2) {                       // regangkan
+            w = screenW;
+            h = screenH;
+        } else if (a == 3) {                // piksel asli
+            w = vw;
+            h = vh;
+        } else {
+            float ratio = FORCED[a] > 0 ? FORCED[a] : vw / vh;
+            boolean wider = (float) screenW / screenH > ratio;
+            boolean matchHeight = a == 1 ? !wider : wider;
+            h = matchHeight ? screenH : screenW / ratio;
+            w = matchHeight ? screenH * ratio : screenW;
+        }
+        w *= zoom;
+        h *= zoom;
+        int x = Math.round((screenW - w) / 2 + panX);
+        int y = Math.round((screenH - h) / 2 - panY);
+
+        // uv = M * p: rotasi searah jarum jam lalu cermin
+        float[] m;
+        switch (rot) {
+            case 90:  m = new float[]{0, 1, -1, 0, 1, 0}; break;
+            case 180: m = new float[]{-1, 0, 0, -1, 1, 1}; break;
+            case 270: m = new float[]{0, -1, 1, 0, 0, 1}; break;
+            default:  m = new float[]{1, 0, 0, 1, 0, 0};
+        }
+        if (mirror) {                       // p.x -> 1 - p.x
+            m[4] += m[0];
+            m[5] += m[1];
+            m[0] = -m[0];
+            m[1] = -m[1];
+        }
+        GLES20.glViewport(0, 0, screenW, screenH);
+        Native.render(engine, 0, lastDrawVsync, x, y, Math.round(w), Math.round(h),
+                m[0], m[1], m[2], m[3], m[4], m[5], mode);
+    }
+
+    private void capture(Consumer<Bitmap> result) {
+        int w = bufferW, h = bufferH;
+        int[] tex = new int[1], fbo = new int[1];
+        GLES20.glGenTextures(1, tex, 0);
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, tex[0]);
+        GLES20.glTexImage2D(GLES20.GL_TEXTURE_2D, 0, GLES20.GL_RGBA, w, h, 0,
+                GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, null);
+        GLES20.glGenFramebuffers(1, fbo, 0);
+        GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, fbo[0]);
+        GLES20.glFramebufferTexture2D(GLES20.GL_FRAMEBUFFER, GLES20.GL_COLOR_ATTACHMENT0,
+                GLES20.GL_TEXTURE_2D, tex[0], 0);
+        Native.render(engine, fbo[0], lastDrawVsync, 0, 0, w, h, 1, 0, 0, 1, 0, 0,
+                mode == 0 ? 0 : 1);
+        ByteBuffer pixels = ByteBuffer.allocateDirect(w * h * 4);
+        GLES20.glReadPixels(0, 0, w, h, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, pixels);
+        GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0);
+        GLES20.glDeleteFramebuffers(1, fbo, 0);
+        GLES20.glDeleteTextures(1, tex, 0);
+
+        Bitmap raw = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+        raw.copyPixelsFromBuffer(pixels);
+        Matrix flip = new Matrix();
+        flip.preScale(1, -1);               // baris OpenGL terbalik
+        Bitmap image = Bitmap.createBitmap(raw, 0, 0, w, h, flip, false);
+        post(() -> result.accept(image));
     }
 }

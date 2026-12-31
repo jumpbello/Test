@@ -72,16 +72,20 @@ pub extern "system" fn Java_com_example_smoothplayer_Native_render(
     _e: Env,
     _c: Class,
     handle: i64,
+    fbo: i32,
     vsync_ns: i64,
-    screen_w: i32,
-    screen_h: i32,
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+    a: f32,
+    b: f32,
+    c: f32,
+    d: f32,
+    tx: f32,
+    ty: f32,
     mode: i32,
 ) {
     let Some(s) = (unsafe { (handle as *mut Session).as_mut() }) else { return };
-    // letterbox: jaga rasio aspek video
-    let (vw, vh) = (s.engine.width as i64, s.engine.height as i64);
-    let (sw, sh) = (screen_w as i64, screen_h as i64);
-    let (w, h) = if sw * vh > sh * vw { (sh * vw / vh, sh) } else { (sw, sw * vh / vw) };
-    let viewport = [((sw - w) / 2) as i32, ((sh - h) / 2) as i32, w as i32, h as i32];
-    unsafe { s.engine.render(0, viewport, s.clock.phase(vsync_ns), mode) };
+    unsafe { s.engine.render(fbo as u32, [x, y, w, h], [a, b, c, d, tx, ty], s.clock.phase(vsync_ns), mode) };
 }

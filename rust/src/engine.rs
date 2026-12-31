@@ -237,7 +237,7 @@ impl Engine {
     }
 
     /// Gambar frame pada posisi `t` (0 = frame lama, 1 = frame baru).
-    pub unsafe fn render(&self, target_fbo: u32, viewport: [i32; 4], t: f32, mode: i32) {
+    pub unsafe fn render(&self, target_fbo: u32, viewport: [i32; 4], uv: [f32; 6], t: f32, mode: i32) {
         glBindFramebuffer(FRAMEBUFFER, target_fbo);
         glClearColor(0.0, 0.0, 0.0, 1.0);
         glClear(COLOR_BUFFER_BIT);
@@ -248,8 +248,9 @@ impl Engine {
         let cur = &self.frames[self.cur];
         let prev = if self.count >= 2 { &self.frames[self.cur ^ 1] } else { cur };
         glUseProgram(self.warp);
-        glUniform3f(loc(self.warp, c"uUvX"), 1.0, 0.0, 0.0);
-        glUniform3f(loc(self.warp, c"uUvY"), 0.0, 1.0, 0.0);
+        // uv = rotasi / cermin dari pengguna
+        glUniform3f(loc(self.warp, c"uUvX"), uv[0], uv[2], uv[4]);
+        glUniform3f(loc(self.warp, c"uUvY"), uv[1], uv[3], uv[5]);
         glUniform1f(loc(self.warp, c"uT"), t);
         glUniform1i(loc(self.warp, c"uMode"), if self.motion_valid { mode } else { MODE_ORIGINAL });
         let luma = cur.luma[0];

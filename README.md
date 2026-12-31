@@ -1,53 +1,42 @@
 # SmoothPlayer
 
-Video player Android dengan interpolasi gerak (MEMC) real-time, seperti SVPlayer versi sederhana.
-Engine-nya ditulis dengan Rust (OpenGL ES 3.1, tanpa crate tambahan), aplikasinya Java tanpa library tambahan.
+Video player Android dengan interpolasi gerak (MEMC) real-time. Decoding memakai libmpv
+(hardware, otomatis pindah ke software), interpolasi memakai engine Rust di GPU.
 
-**Status: versi awal.** Engine sudah diuji di Linux dengan video sintetis. APK belum pernah
-di-build maupun dicoba di HP.
+## Sudah ada (tahap 1)
+- **Putar:** lompat akurat/cepat, maju-mundur per frame, 0.25x–4x, A-B repeat, bab, lanjut dari posisi terakhir.
+- **Audio:** pilih trek, geser suara (lip-sync), boost sampai 300%, downmix dengan dialog diperjelas,
+  jeda saat ada telepon / headset dicabut, tombol headset.
+- **Subtitle:** ASS/SSA, SRT, VTT, PGS, VobSub; dua subtitle sekaligus, delay, ukuran, posisi,
+  warna, encoding, font sendiri.
+- **Layar:** rasio aspek, zoom dan geser, putar, cermin, area poni, PiP, screenshot, HDR ke SDR.
+- **Gestur:** kecerahan (kiri), volume (kanan), geser untuk lompat, ketuk ganda, tahan untuk 2x, kunci layar.
+- **Lain:** buka URL (HTTP, HLS, DASH, RTSP) dengan header kustom, statistik, bagikan log.
+
+## Belum ada
+- Tahap 2: pustaka video, putar di latar belakang dengan notifikasi, brankas, jalur SurfaceView langsung.
+- Tahap 3: SMB/WebDAV/NFS, DLNA, unduhan offline, Chromecast, Android TV, ponsel lipat,
+  audio passthrough, Spatial Audio.
+- Tidak bisa bersama interpolasi: DRM Widevine L1, output HDR/Dolby Vision asli.
 
 ## Mendapatkan APK
+Tab **Actions** → **Build APK** → unduh **SmoothPlayer-apk** (arm64, Android 8+, OpenGL ES 3.1).
+Kalau gagal dipasang di atas versi lama, uninstall dulu (kunci debug berbeda tiap build).
 
-**Lewat GitHub (tanpa Android Studio):**
-1. Buat repository baru, masukkan seluruh isi folder ini (termasuk folder `.github`).
-2. Buka tab **Actions** → **Build APK**, tunggu sampai selesai.
-3. Unduh artifact **SmoothPlayer-apk**, ekstrak, lalu pasang `app-debug.apk`.
-
-**Di komputer sendiri:** pasang Rust (rustup), Android SDK + NDK, JDK 17, Gradle 8.14, lalu:
+Build sendiri (Rust, Android SDK + NDK, JDK 17, Gradle 8.14):
 
     export ANDROID_NDK_HOME=/path/ke/ndk
-    ./build-rust.sh
-    gradle assembleDebug
+    ./build-rust.sh && gradle assembleDebug
 
-Kalau build baru gagal dipasang di atas build lama, uninstall dulu (kunci debug bisa berbeda).
-
-## Cara pakai
-- **Buka video**, lalu pilih file (atau "Buka dengan" dari file manager).
-- **Halus: HIDUP / MATI / Bandingkan**: mode bandingkan membagi layar, kiri asli, kanan interpolasi.
-- **60 / 90 / 120 fps**: target, tetap dibatasi refresh rate layar HP.
-- **720p / 1080p**: resolusi proses. Pakai 720p kalau patah-patah atau HP panas.
-- Pojok kiri atas menunjukkan fps sumber dan fps tampil.
-
-## Syarat HP
-Android 8+, prosesor arm64, OpenGL ES 3.1.
-
-## Keterbatasan
-- Bisa muncul artefak di tepi objek yang bergerak cepat atau saling menutupi, juga pada pola berulang.
-- Gambar tertinggal sekitar satu frame (±40 ms) dari suara.
-- Belum ada: subtitle, pilihan track audio, HDR, dan daftar file.
-- Boros baterai.
-
-## Cara kerja
-    MediaPlayer → SurfaceTexture → piramida luma 4 level → block matching (compute shader)
-    → median filter → deteksi ganti adegan → warp ke waktu t → layar
-
+## Susunan kode
 | File | Isi |
 |---|---|
-| `rust/src/engine.rs` | alur GPU |
-| `rust/shaders/motion.comp` | estimasi gerak |
-| `rust/shaders/warp.frag` | pembuatan frame antara |
-| `rust/src/clock.rs` | pengatur waktu frame |
-| `app/src/main/java/...` | player dan UI |
+| `rust/` | engine interpolasi (shader GPU) |
+| `.../Mpv.java` | decoding, audio, subtitle lewat libmpv |
+| `.../PlayerView.java` | gambar ke layar lewat engine |
+| `.../MainActivity.java`, `Controls`, `Menus`, `Gestures` | antarmuka |
+| `.../Integration.java` | audio focus, tombol headset, PiP |
+| `ci/smoke.sh` | uji jalan di emulator |
 
-## Menguji engine di Linux (butuh Mesa EGL/GLES)
-    cargo test --release --manifest-path rust/Cargo.toml
+Aplikasi memakai [libmpv-android](https://github.com/jarnedemeulemeester/libmpv-android), sehingga
+kalau APK ini dibagikan ke orang lain, berlaku lisensi GPL-3.0 (kode sumbernya harus ikut tersedia).
