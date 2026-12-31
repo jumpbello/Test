@@ -32,9 +32,11 @@ shot() {  # $1 = nama, $2 = jenis annotation
 
 # ketuk layar (orientasi lanskap) untuk memunculkan tombol, lalu jeda
 read -r w h < <(adb shell wm size | grep -oE '[0-9]+x[0-9]+' | head -1 | tr x ' ')
+# jeda dulu lewat tombol media (sekaligus menguji tombol headset): uiautomator butuh layar yang diam
+adb shell input keyevent KEYCODE_MEDIA_PAUSE
+sleep 7
 adb shell input tap $((h / 4)) $((w / 2))
-sleep 1
-tap Jeda
+sleep 2
 shot layar notice
 tap Audio && tap "Trek audio" && tap Batal
 tap Subtitle && tap "Trek subtitle" && tap Batal
