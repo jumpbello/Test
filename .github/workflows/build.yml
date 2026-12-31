@@ -26,8 +26,10 @@ jobs:
       - name: Laporkan error
         if: failure()
         run: |
+          set +e +o pipefail
           { grep -E "^error|^e:|\.java:[0-9]+:|symbol:|location:" build.log | head -60
-            grep -A20 "What went wrong" build.log | head -40; } | bash ci/annotate.sh error build
+            grep -A30 "What went wrong" build.log | head -50; } | bash ci/annotate.sh error build
+          exit 0
       - uses: actions/upload-artifact@v6
         with:
           name: SmoothPlayer-apk
